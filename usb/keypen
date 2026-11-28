@@ -1,0 +1,42 @@
+#!/bin/sh
+# keypen: lanzador portable que vive en la raíz del pendrive.
+# Elige el binario según sistema operativo y arquitectura.
+#
+# Uso:  sh /Volumes/MI_PENDRIVE/keypen <comando>      (macOS)
+#       sh /media/$USER/MI_PENDRIVE/keypen <comando>  (Linux)
+
+ROOT=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+BINDIR="$ROOT/.keypen/bin"
+
+case "$(uname -s)-$(uname -m)" in
+  Darwin-*)                  BIN="$BINDIR/keypen-macos" ;;
+  Linux-x86_64|Linux-amd64)  BIN="$BINDIR/keypen-linux-x86_64" ;;
+  Linux-aarch64|Linux-arm64) BIN="$BINDIR/keypen-linux-aarch64" ;;
+  *) echo "keypen: sistema no soportado: $(uname -s) $(uname -m)" >&2; exit 1 ;;
+esac
+
+if [ ! -f "$BIN" ]; then
+  echo "keypen: falta $BIN en el pendrive" >&2
+  exit 1
+fi
+
+# Se ejecuta SIEMPRE una copia del programa (nunca de las credenciales) desde
+# un directorio privado del usuario:
+# - si el binario corriera desde el pendrive, al sacarlo el sistema mataría a
+#   keypen antes de que pudiera cerrar los procesos con credenciales;
+# - en Linux los pendrives FAT/exFAT suelen montarse sin permiso de ejecución.
+CACHE="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}"
+CACHE="${CACHE%/}/keypen-$(id -u)"
+( umask 077; mkdir -p "$CACHE" ) || exit 1
+if [ ! -O "$CACHE" ]; then
+  echo "keypen: $CACHE no te pertenece; abortando" >&2
+  exit 1
+fi
+chmod 700 "$CACHE"
+if ! cmp -s "$BIN" "$CACHE/keypen" 2>/dev/null; then
+  cp "$BIN" "$CACHE/keypen.$$" && chmod 700 "$CACHE/keypen.$$" \
+    && mv -f "$CACHE/keypen.$$" "$CACHE/keypen" || exit 1
+fi
+BIN="$CACHE/keypen"
+
+KEYPEN_HOME="$ROOT" exec "$BIN" "$@"
